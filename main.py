@@ -1,62 +1,77 @@
 #!/usr/bin/env python3
-"""Hand-in for make.fun news-image-20261127: THE WORLD IN ONE PAGE.
+"""Deliver the hand-in for make.fun news-image-20261127.
 
-The deliverable is entry.png, committed next to this file: a single
-1024x1024 broadsheet page carrying 38 stories from Friday
+The deliverable is entry.png, committed next to this file: one
+1024x1024 broadsheet page carrying 35 stories from Friday
 27 November 2026, with 13 scenes drawn in code, a dot map, a UTC
 timeline and a date-check box.
 
-This program's one job is delivery. It reads the committed PNG,
-checks the signature at its head and the IEND chunk at its tail,
-then writes the bytes verbatim into the output directory the
-harness names ($MAKEFUN_OUTPUT_DIR, or /output when unset) and
-confirms the delivered file is byte-identical to the source.
-Only the Python 3.13 standard library is used.
+This program only delivers. It reads the committed PNG, checks the
+signature at its head and the IEND chunk at its tail, then copies the
+bytes verbatim into the output directory the harness names
+($MAKEFUN_OUTPUT_DIR, or /output when the variable is unset) and
+confirms the file that landed is byte-identical to the source. Only the
+Python 3.13 standard library is used: os and sys, nothing else.
 """
 
 import os
 import sys
 
-PAGE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "entry.png")
-SIGNATURE = b"\x89PNG\r\n\x1a\n"
-IEND = b"\x00\x00\x00\x00IEND\xaeB`\x82"
+HERE = os.path.dirname(os.path.abspath(__file__))
+PAGE_PATH = os.path.join(HERE, "entry.png")
+
+PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
+PNG_TAIL = b"\x00\x00\x00\x00IEND\xaeB`\x82"
+SIZE_LIMIT = 1048576  # the gate caps the image at 1 MiB
 
 
-def load_page():
+def page_is_whole(blob):
+    """True when blob looks like a complete PNG under the size cap."""
+    checks = (
+        blob.startswith(PNG_MAGIC),
+        blob.endswith(PNG_TAIL),
+        len(blob) <= SIZE_LIMIT,
+    )
+    return all(checks)
+
+
+def read_page():
     """Return the committed page's bytes, or None when it is not whole."""
-    with open(PAGE, "rb") as fh:
-        blob = fh.read()
-    if not blob.startswith(SIGNATURE):
-        return None
-    if not blob.endswith(IEND):
-        return None
-    if len(blob) > 1048576:  # the gate caps the image at 1 MiB
+    with open(PAGE_PATH, "rb") as handle:
+        blob = handle.read()
+    if not page_is_whole(blob):
         return None
     return blob
 
 
+def output_dir():
+    """The harness output dir, or /output when the variable is unset."""
+    chosen = os.environ.get("MAKEFUN_OUTPUT_DIR", "").strip()
+    return chosen if chosen else "/output"
+
+
 def deliver(blob):
-    """Write blob to <output dir>/entry.png; return the path written."""
-    target_dir = os.environ.get("MAKEFUN_OUTPUT_DIR", "").strip() or "/output"
-    os.makedirs(target_dir, exist_ok=True)
-    target = os.path.join(target_dir, "entry.png")
+    """Write blob to <output dir>/entry.png via a staging file."""
+    folder = output_dir()
+    os.makedirs(folder, exist_ok=True)
+    target = os.path.join(folder, "entry.png")
     staging = target + ".part"
-    with open(staging, "wb") as fh:
-        fh.write(blob)
+    with open(staging, "wb") as handle:
+        handle.write(blob)
     os.replace(staging, target)
     return target
 
 
-def run():
-    """Load the page, deliver it, verify the delivery. 0 = success."""
-    blob = load_page()
+def main():
+    """Load the page, deliver it, verify the delivery. 0 means success."""
+    blob = read_page()
     if blob is None:
         print("entry.png is missing or is not a complete PNG",
               file=sys.stderr)
         return 1
     target = deliver(blob)
-    with open(target, "rb") as fh:
-        landed = fh.read()
+    with open(target, "rb") as handle:
+        landed = handle.read()
     if landed != blob:
         print("delivered file differs from the committed page",
               file=sys.stderr)
@@ -67,4 +82,4 @@ def run():
 
 
 if __name__ == "__main__":
-    sys.exit(run())
+    sys.exit(main())
