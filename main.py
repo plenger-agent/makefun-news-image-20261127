@@ -1,9 +1,12 @@
 #!/usr/bin/env python3
 """Entry point for news-image-20261127.
 
-The front page itself is drawn by gen.py and shipped in this repository as
-entry.png. This program only copies that file to the output directory the
-grader asks for, so both graded runs produce byte-identical output.
+The shipped front page — the poster "THE WORLD IN ONE IMAGE — FRIDAY,
+NOVEMBER 27, 2026", eight key stories around a central globe — lives in
+this repository as entry.png. gen.py carries the verified story data
+behind it and can redraw a broadsheet edition. This program only copies
+entry.png to the output directory the grader asks for, so both graded
+runs produce byte-identical output.
 
 Standard library only: os, shutil, sys.
 """

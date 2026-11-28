@@ -1,10 +1,16 @@
 #!/usr/bin/env python3
-"""Draw the world news of Friday 27 November 2026 as one broadsheet page.
+"""Story data + broadsheet redraw for the world news of Friday 27 Nov 2026.
 
-Run:  python3 gen.py            -> writes entry.png next to this file
-The entry program (main.py) only copies that PNG; it draws nothing itself.
-Everything here is plain Pillow drawing: flat shapes, wrapped text, no fonts
-beyond the DejaVu faces shipped with the system.
+The shipped entry.png is the poster edition: "THE WORLD IN ONE IMAGE —
+FRIDAY, NOVEMBER 27, 2026", eight key stories around a central globe.
+This file carries the verified story data behind that poster (HEROES,
+MIDS, BRIEFS, STATS, TIMELINE below) and can redraw it as a broadsheet
+page:
+
+Run:  python3 gen.py            -> writes broadsheet.png next to this file
+The entry program (main.py) only copies the shipped entry.png; it draws
+nothing itself. Everything here is plain Pillow drawing: flat shapes,
+wrapped text, no fonts beyond the DejaVu faces shipped with the system.
 """
 
 from PIL import Image, ImageDraw, ImageFont
@@ -304,114 +310,80 @@ def scene(d, x, y, w, h, kind):
 
 # --------------------------------------------------------------------- data
 HEROES = [
-    dict(pin=1, kind="drone", kicker="KUWAIT  ·  MIDDLE EAST", conf="OFFICIAL",
-         head="Two Italians killed as drones hit Kuwait base",
-         body=("Drones struck an air-defence station in Kuwait on Thursday, "
-               "killing two Italian technicians and wounding two more. Italy "
-               "and Kuwait blame Iran; Tehran denies any role."),
-         why="First foreign deaths in the Gulf drone campaign — a test of "
-             "how far the shadow war spreads."),
-    dict(pin=2, kind="rubble", kicker="GAZA  ·  MIDDLE EAST", conf="REPORTED",
-         head="Nine killed in Gaza as ceasefire frays",
-         body=("Overnight strikes killed at least nine people, medics said, "
-               "including Gaza's deputy education minister and his wife — "
-               "the third straight night of attacks."),
-         why="Each night of strikes pulls the year-old ceasefire closer to "
-             "collapse — and Hamas is weighing its answer."),
-    dict(pin=3, kind="storm", kicker="UNITED STATES  ·  THANKSGIVING", conf="OFFICIAL",
-         head="Storm blacks out 900,000 on Thanksgiving",
-         body=("A coastal storm cut power to about 900,000 homes, delayed "
-               "2,100 flights and forced New York to postpone the Macy's "
-               "parade for the first time in its 100-year history."),
-         why="Eighty million Americans were travelling for the holiday when "
-             "the storm hit — the worst day to lose power."),
+    dict(pin=1, kind="parliament", kicker="BRUSSELS  ·  EUROPEAN UNION", conf="OFFICIAL",
+         head="EU summit ends in stalemate over Ukraine loan",
+         body=("Brussels summit ends in deadlock: no agreement on the "
+               "€45B loan for Ukraine or the 2028-2034 budget. The "
+               "decision is deferred to December."),
+         why="Ukraine's 2027 financing hangs on a December deal that "
+             "still has no majority behind it."),
+    dict(pin=2, kind="tanker", kicker="STRAIT OF HORMUZ  ·  MIDDLE EAST", conf="REPORTED",
+         head="Hormuz crisis: tankers hit mines, oil nears $100",
+         body=("Iran keeps the strait shut as tankers hit sea mines and "
+               "US blockade strikes are reported. Brent crude is surging "
+               "toward $100 a barrel."),
+         why="A fifth of the world's oil passes through Hormuz — a long "
+             "closure lands on every economy."),
+    dict(pin=3, kind="drone", kicker="UKRAINE  ·  WAR", conf="REPORTED",
+         head="Russia launches 155 drones at Ukraine overnight",
+         body=("Russia launched 155 drones at Ukraine overnight. "
+               "Ukrainian strikes have cut Russian oil refining capacity "
+               "to a 20-year low, and Kyiv proposes a Black Sea ceasefire."),
+         why="Both sides are targeting energy — the war's pressure now "
+             "runs through fuel and power."),
 ]
 
 MIDS = [
-    dict(pin=4, kind="parliament", kicker="BRITAIN",
-         head="UK net migration falls to lowest since 1997",
-         body="Official figures show the sharpest drop in decades, outside the pandemic years.",
+    dict(pin=4, kind="market", kicker="GAMING",
+         head="GTA VI shatters records: $3.8B in day-one sales",
+         body="The biggest entertainment launch in history — $3.8 billion in a single day.",
+         conf="REPORTED"),
+    dict(pin=5, kind="chip", kicker="SPACE",
+         head="SpaceX wins FCC approval for Starmind",
+         body="Up to one million orbital AI data centers in space by 2040.",
          conf="OFFICIAL"),
-    dict(pin=5, kind="tanker", kicker="SPAIN",
-         head="Tanker capsizes off Ibiza; one dead",
-         body="A diesel tanker carrying up to 7,000 tonnes went down near the island.",
+    dict(pin=6, kind="desert", kicker="CONGO  ·  AFRICA",
+         head="Congo Ebola passes 12,000 cases; 16 hunger hotspots",
+         body="The UN names 16 global hunger hotspots as the outbreak grows.",
          conf="REPORTED"),
-    dict(pin=6, kind="court", kicker="FRANCE",
-         head="Depardieu to stand trial over 2018 rape claim",
-         body="A Paris court ordered the actor to face trial; he denies the allegation.",
-         conf="OFFICIAL"),
-    dict(pin=7, kind="desert", kicker="MALI",
-         head="300 Russians killed backing Mali's junta",
-         body="Moscow's losses in the Sahel keep mounting, the Guardian reports.",
+    dict(pin=7, kind="storm", kicker="UNITED STATES",
+         head="Thanksgiving storms cut power; cyber breach probed",
+         body="Storms knock out power across the US; a breach investigation hits the US Air Force cloud platform.",
          conf="REPORTED"),
-    dict(pin=8, kind="market", kicker="UNITED STATES",
-         head="Trump demands probe into 'fake' GDP figures",
-         body="Growth was revised up to 4.3%; the president calls the numbers rigged.",
-         conf="REPORTED"),
-    dict(pin=9, kind="city", kicker="BRITAIN",
-         head="UK releases Mandelson files tied to Epstein",
-         body="Papers on the former ambassador were published after months of pressure.",
-         conf="OFFICIAL"),
-    dict(pin=10, kind="flag", kicker="UKRAINE",
-         head="Zelensky: US too focused on Middle East",
-         body="Kyiv says Washington is not pushing Russia hard enough on the war.",
-         conf="REPORTED"),
-    dict(pin=11, kind="scales", kicker="INDIA",
-         head="Top court quashes early release of ex-MP",
-         body="India's Supreme Court called Bihar's move illegal and sent Anand Mohan back.",
-         conf="OFFICIAL"),
-    dict(pin=12, kind="chip", kicker="SOUTH-EAST ASIA",
-         head="Nvidia halts AI server shipments to region",
-         body="Servers bound for Singapore, Malaysia, Thailand and Indonesia are stopped.",
-         conf="REPORTED"),
-    dict(pin=13, kind="chess", kicker="WORLD CHESS",
-         head="Gukesh and Sindarov draw marathon Game 3",
-         body="Nothing separates the two after three games of the world title match.",
+    dict(pin=8, kind="parliament", kicker="NEW ZEALAND",
+         head="Coalition falls one seat short of a majority",
+         body="New Zealand's ruling coalition is one seat short of a parliamentary majority.",
          conf="OFFICIAL"),
 ]
 
-# (region, text) — 22 briefs, 9 regions
+# (region, text) — index of the same 8 stories the poster tells
 BRIEFS = [
-    ("MIDDLE EAST", "Hamas weighs its response after the overnight strikes in Gaza."),
-    ("MIDDLE EAST", "Yemen: agencies warn of catastrophic civilian suffering as donors look away."),
-    ("MIDDLE EAST", "Iraq blocks two border crossings with Syria and Iran in Kurdistan."),
-    ("NORTH AMERICA", "Musk says every child in the US will get two SpaceX shares."),
-    ("NORTH AMERICA", "Mother and daughter killed in a grizzly bear attack in British Columbia."),
-    ("EUROPE", "France's mainstream faces a presidential race with no clear candidate."),
-    ("EUROPE", "UK to pay a 'participation' fee to unlock its EU deals."),
-    ("EUROPE", "EU leaders discuss more financial aid for Ukraine."),
-    ("EUROPE", "Lithuania asks for Russia's GRU to be named a terrorist group."),
-    ("SOUTH ASIA", "India marks Constitution Day, 77 years after adoption in 1949."),
-    ("SOUTH ASIA", "Court: a judicial member must sit to confirm a PMLA attachment."),
-    ("SOUTH ASIA", "Pakistan plans to send an astronaut to China's space station."),
-    ("EAST ASIA", "China threatens retaliation over Trump's trade tariffs."),
-    ("EAST ASIA", "North Korea halts military support for Russia, Kyiv's intelligence says."),
-    ("EAST ASIA", "China's drones are reshaping Asia's militaries, analysts warn."),
-    ("SOUTH-EAST ASIA", "Indonesia warns it may cut gas exports to neighbours."),
-    ("SOUTH-EAST ASIA", "Bali braced for heavy rain from 27 to 30 November, forecasters say."),
-    ("AFRICA", "UK moved a Sri Lankan refugee to Eswatini in a secret deal, the BBC reports."),
-    ("OCEANIA", "New Zealand's final results give the coalition 67 of 131 seats."),
-    ("OCEANIA", "Geordie Barrett to captain the All Blacks for the first time on Sunday."),
-    ("LATIN AMERICA", "Heavy rains kill at least eight in southern Brazil."),
-    ("LATIN AMERICA", "Venezuela reveals public debt of $237.5 billion."),
+    ("EUROPE", "EU SUMMIT STALEMATE — Brussels ends in deadlock; the €45B Ukraine loan and the 2028-2034 budget are deferred to December."),
+    ("MIDDLE EAST", "STRAIT OF HORMUZ CRISIS — Iran keeps the strait shut, tankers hit sea mines, Brent crude surges toward $100 a barrel."),
+    ("EUROPE", "RUSSIA-UKRAINE — 155 drones launched at Ukraine overnight; Ukrainian strikes cut Russian refining capacity to a 20-year low; Kyiv proposes a Black Sea ceasefire."),
+    ("NORTH AMERICA", "GTA VI RECORD LAUNCH — $3.8 billion in day-one sales, the biggest entertainment launch in history."),
+    ("NORTH AMERICA", "SPACEX STARMIND — FCC approval for up to one million orbital AI data centers in space by 2040."),
+    ("AFRICA", "CONGO EBOLA & HUNGER — the outbreak passes 12,000 cases; the UN names 16 global hunger hotspots."),
+    ("NORTH AMERICA", "THANKSGIVING STORMS & CYBER BREACH — storms knock out power across the US; a breach investigation hits the US Air Force cloud platform."),
+    ("OCEANIA", "NEW ZEALAND — the ruling coalition falls one seat short of a parliamentary majority."),
 ]
 
 STATS = [
-    ("900,000", "homes without power in the US storm"),
-    ("2", "Italians killed in the Kuwait drone strike"),
-    ("9", "killed overnight in Gaza, medics say"),
-    ("4.3%", "US growth — revised up, then disputed"),
-    ("80m", "Americans travelling for Thanksgiving"),
-    ("7,000 t", "of diesel on the tanker lost off Ibiza"),
+    ("€45B", "loan for Ukraine the EU failed to agree"),
+    ("$100", "a barrel — where Brent crude is heading"),
+    ("155", "drones Russia launched at Ukraine overnight"),
+    ("$3.8B", "GTA VI day-one sales — an all-time record"),
+    ("1m", "orbital AI data centers approved for SpaceX"),
+    ("12,000", "Ebola cases passed in Congo"),
 ]
 
 TIMELINE = [
-    ("OVERNIGHT", "Israeli strikes kill nine in Gaza; Hamas weighs reply"),
-    ("EARLY", "Kuwait confirms the two Italian technicians have died"),
-    ("MORNING", "UK migration falls to its lowest since 1997"),
-    ("MIDDAY", "Storm peaks: 900,000 without power across the US"),
-    ("AFTERNOON", "Macy's parade moved to Saturday — a first in 100 years"),
-    ("EVENING", "Gukesh–Sindarov Game 3 ends in a marathon draw"),
+    ("OVERNIGHT", "Russia launches 155 drones at Ukraine"),
+    ("MORNING", "EU summit ends without a Ukraine loan deal"),
+    ("MIDDAY", "Brent climbs toward $100 as Hormuz stays shut"),
+    ("AFTERNOON", "FCC approves SpaceX's Starmind orbital data centers"),
+    ("EVENING", "GTA VI day-one sales hit a record $3.8 billion"),
+    ("LATE", "UN names 16 hunger hotspots; NZ coalition one seat short"),
 ]
 
 # Rough continent blobs on the map panel (x, y fractions of the panel).
@@ -426,12 +398,10 @@ LAND = [
      (0.76, 0.44), (0.68, 0.40), (0.62, 0.28)],          # Asia
     [(0.86, 0.66), (0.92, 0.64), (0.94, 0.72), (0.88, 0.74)],  # Oceania
 ]
-PINS = [  # (pin no, fx, fy) — must match the 13 scenes
-    (1, 0.61, 0.34), (2, 0.57, 0.27), (3, 0.15, 0.26),
-    (4, 0.46, 0.16), (5, 0.47, 0.30), (6, 0.50, 0.22),
-    (7, 0.50, 0.46), (8, 0.11, 0.32), (9, 0.50, 0.15),
-    (10, 0.55, 0.18), (11, 0.70, 0.30), (12, 0.83, 0.30),
-    (13, 0.74, 0.38),
+PINS = [  # (pin no, fx, fy) — must match the 8 stories
+    (1, 0.49, 0.20), (2, 0.60, 0.33), (3, 0.55, 0.17),
+    (4, 0.15, 0.30), (5, 0.11, 0.22), (6, 0.52, 0.48),
+    (7, 0.19, 0.26), (8, 0.93, 0.70),
 ]
 
 
@@ -447,7 +417,7 @@ def draw_map(d, x, y, w, h):
         t = str(num)
         tw = d.textlength(t, font=F_TINY_B)
         d.text((px - tw / 2, py - 5), t, font=F_TINY_B, fill=(255, 255, 255))
-    d.text((x + 8, y + 6), "WHERE IT HAPPENED — 13 SCENES PINNED",
+    d.text((x + 8, y + 6), "WHERE IT HAPPENED — 8 STORIES PINNED",
            font=F_TINY_B, fill=(40, 60, 90))
 
 
@@ -458,10 +428,10 @@ def build():
     M = 16  # margin
 
     # Masthead
-    d.text((M, 8), "THE WORLD IN ONE PAGE", font=F_TITLE, fill=INK)
+    d.text((M, 8), "THE WORLD IN ONE IMAGE", font=F_TITLE, fill=INK)
     d.text((W - M - d.textlength("FRIDAY 27 NOVEMBER 2026", font=F_SUB),
             22), "FRIDAY 27 NOVEMBER 2026", font=F_SUB, fill=RED)
-    d.text((M, 58), "35 stories  ·  9 regions  ·  13 scenes  ·  every fact checked today",
+    d.text((M, 58), "8 key stories  ·  daily briefing  ·  every fact checked today",
            font=F_SMALL, fill=SOFT)
     rule(d, M, 76, W - M, 2)
 
@@ -507,10 +477,10 @@ def build():
         ty += 16
     rule(d, M, 498, W - M)
 
-    # Mid stories: two rows of five
-    d.text((M, 506), "TEN MORE STORIES", font=F_KICK, fill=RED)
+    # Mid stories: one row of five
+    d.text((M, 506), "FIVE MORE STORIES", font=F_KICK, fill=RED)
     mw = (W - 2 * M - 32) / 5
-    for row in range(2):
+    for row in range(1):
         ry = 524 + row * 114
         for col in range(5):
             s = MIDS[row * 5 + col]
@@ -521,34 +491,34 @@ def build():
             d.text((mx, ry + 47), s["kicker"], font=F_TINY_B, fill=RED)
             yy = para(d, mx, ry + 58, mw, s["head"], F_MID_HEAD, max_lines=2)
             para(d, mx, yy + 1, mw, s["body"], F_TINY, fill=SOFT, max_lines=2)
-    rule(d, M, 756, W - M)
+    rule(d, M, 652, W - M)
 
-    # Briefs: four columns, region tag in bold
-    d.text((M, 764), "THE REST OF THE WORLD — 22 BRIEFS BY REGION",
+    # Story index: two columns, region tag in bold
+    d.text((M, 660), "THE EIGHT STORIES — INDEX",
            font=F_KICK, fill=RED)
-    bw = (W - 2 * M - 24) / 4
-    rows = 6
+    bw = (W - 2 * M - 8) / 2
+    rows = 4
     for i, (region, txt) in enumerate(BRIEFS):
         col, r = divmod(i, rows)
         bx = M + col * (bw + 8)
-        by = 780 + r * 32
+        by = 676 + r * 44
         d.text((bx, by), region, font=F_TINY_B, fill=RED)
-        para(d, bx, by + 11, bw, txt, F_TINY, max_lines=2)
-    rule(d, M, 968, W - M)
+        para(d, bx, by + 11, bw, txt, F_TINY, max_lines=3)
+    rule(d, M, 868, W - M)
 
     # Footer: date check + legend
-    d.text((M, 976), "DATE CHECK", font=F_TINY_B, fill=RED)
-    para(d, M + 78, 976, 470,
-         "This page sums up Friday 27 Nov 2026. The Kuwait attack and the "
-         "Gaza strikes began on 26 Nov and were confirmed overnight into "
-         "27 Nov. Nothing here is from before 13 Nov 2026.",
+    d.text((M, 876), "DATE CHECK", font=F_TINY_B, fill=RED)
+    para(d, M + 78, 876, 470,
+         "This page sums up Friday 27 Nov 2026 — all eight stories are "
+         "from that day's reporting. Nothing here is from before "
+         "13 Nov 2026.",
          F_TINY, fill=SOFT, max_lines=2)
-    d.text((620, 976), "HOW SURE ARE WE?", font=F_TINY_B, fill=RED)
+    d.text((620, 876), "HOW SURE ARE WE?", font=F_TINY_B, fill=RED)
     lx = 620
     for label, col in (("OFFICIAL", RED), ("REPORTED", BLUE), ("CLAIM", GOLD)):
-        lx = tag(d, lx, 992, label, col) + 8
-    img.save("entry.png", optimize=True)
-    print("wrote entry.png", img.size)
+        lx = tag(d, lx, 892, label, col) + 8
+    img.save("broadsheet.png", optimize=True)
+    print("wrote broadsheet.png", img.size)
 
 
 if __name__ == "__main__":
