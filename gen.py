@@ -1,382 +1,194 @@
 #!/usr/bin/env python3
-"""Story data + broadsheet redraw for the world news of Friday 27 Nov 2026.
+"""gen.py -- story data and broadsheet redraw for Friday 27 November 2026.
 
-The shipped entry.png is the poster edition: "THE WORLD IN ONE IMAGE —
-FRIDAY, NOVEMBER 27, 2026", eight key stories around a central globe.
-This file carries the verified story data behind that poster (HEROES,
-MIDS, BRIEFS, STATS, TIMELINE below) and can redraw it as a broadsheet
-page:
+The poster that ships with this entry is entry.png: "THE WORLD IN ONE
+IMAGE -- FRIDAY, NOVEMBER 27, 2026", eight key stories arranged around a
+central globe. This module is the data and drawing engine behind that
+page. It keeps every verified fact about the day in one table (STORIES)
+and can redraw the same eight stories as a classic broadsheet sheet:
 
-Run:  python3 gen.py            -> writes broadsheet.png next to this file
-The entry program (main.py) only copies the shipped entry.png; it draws
-nothing itself. Everything here is plain Pillow drawing: flat shapes,
-wrapped text, no fonts beyond the DejaVu faces shipped with the system.
+    python3 gen.py        ->  writes broadsheet.png beside this file
+
+entry.png is never written by this module; main.py copies the shipped
+poster and nothing else. Rendering uses Pillow only, with the DejaVu
+faces that ship with the system -- flat shapes, wrapped text, no
+network, no other dependencies.
 """
+
+import os
+from dataclasses import dataclass
 
 from PIL import Image, ImageDraw, ImageFont
 
-W, H = 1024, 1024
-PAPER = (247, 242, 231)
-INK = (24, 24, 22)
-SOFT = (88, 84, 76)
-RULE = (180, 172, 152)
-RED = (163, 22, 33)
-BLUE = (29, 78, 137)
-GOLD = (176, 132, 30)
-GREEN = (46, 110, 62)
-SKY = (214, 228, 238)
-PANEL = (255, 255, 255)
+# --------------------------------------------------------------------------
+# Page geometry and ink
+# --------------------------------------------------------------------------
 
-SERIF = "/usr/share/fonts/truetype/dejavu/DejaVuSerif-Bold.ttf"
-SERIF_R = "/usr/share/fonts/truetype/dejavu/DejaVuSerif.ttf"
-SANS = "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"
-SANS_B = "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"
+PAGE_W = 1024
+PAGE_H = 1024
+MARGIN = 18
+
+PAPER = (246, 241, 230)      # warm newsprint
+CARD = (255, 255, 255)       # panel white
+INK = (23, 23, 21)           # body black
+FADED = (92, 87, 78)         # secondary grey-brown
+LINEC = (178, 169, 148)      # hairline rules
+ACCENT = (163, 22, 33)       # story red
+TRUST = (29, 78, 137)        # "reported" blue
+GOLD = (176, 132, 30)        # "claim" ochre
+LEAF = (46, 110, 62)         # chart green
+
+FONT_DIR = "/usr/share/fonts/truetype/dejavu"
+SERIF_B = os.path.join(FONT_DIR, "DejaVuSerif-Bold.ttf")
+SERIF = os.path.join(FONT_DIR, "DejaVuSerif.ttf")
+SANS = os.path.join(FONT_DIR, "DejaVuSans.ttf")
+SANS_B = os.path.join(FONT_DIR, "DejaVuSans-Bold.ttf")
 
 
-def font(path, size):
+def load_font(path, size):
     return ImageFont.truetype(path, size)
 
 
-F_TITLE = font(SERIF, 46)
-F_SUB = font(SANS_B, 13)
-F_KICK = font(SANS_B, 11)
-F_HEAD = font(SERIF, 16)
-F_MID_HEAD = font(SERIF, 12)
-F_BODY = font(SANS, 11)
-F_SMALL = font(SANS, 10)
-F_TINY = font(SANS, 9)
-F_TINY_B = font(SANS_B, 9)
-F_NUM = font(SERIF, 13)
+# --------------------------------------------------------------------------
+# The day's stories -- one table is the single source of truth.
+# HEROES, MIDS and BRIEFS further down are all views over STORIES.
+# --------------------------------------------------------------------------
+
+@dataclass(frozen=True)
+class Story:
+    num: int          # pin number on the map, 1..8
+    region: str       # kicker line, e.g. "BRUSSELS - EUROPEAN UNION"
+    art: str          # key into PAINTERS
+    trust: str        # OFFICIAL / REPORTED / CLAIM
+    headline: str
+    summary: str      # what happened
+    why: str          # why it matters (heroes only; "" for mids)
+    pin: tuple        # (fx, fy) position on the map panel, 0..1
 
 
-# ---------------------------------------------------------------- text flow
-def wrap(d, text, f, width):
-    """Greedy word wrap returning a list of lines that fit `width`."""
-    words = text.split()
-    lines, cur = [], ""
-    for w in words:
-        trial = (cur + " " + w).strip()
-        if d.textlength(trial, font=f) <= width:
-            cur = trial
-        else:
-            if cur:
-                lines.append(cur)
-            cur = w
-    if cur:
-        lines.append(cur)
-    return lines
-
-
-def para(d, x, y, width, text, f, fill=INK, gap=2, max_lines=None):
-    lines = wrap(d, text, f, width)
-    if max_lines:
-        lines = lines[:max_lines]
-    for ln in lines:
-        d.text((x, y), ln, font=f, fill=fill)
-        y += f.size + gap
-    return y
-
-
-def rule(d, x0, y, x1, weight=1):
-    d.line([(x0, y), (x1, y)], fill=RULE, width=weight)
-
-
-def tag(d, x, y, label, fill):
-    """A small filled confidence tag; returns its right edge."""
-    w = d.textlength(label, font=F_TINY_B) + 10
-    d.rounded_rectangle([x, y, x + w, y + 15], radius=3, fill=fill)
-    d.text((x + 5, y + 2), label, font=F_TINY_B, fill=(255, 255, 255))
-    return x + w
-
-
-# ------------------------------------------------------------------- scenes
-def scene(d, x, y, w, h, kind):
-    """One generic drawn scene. `kind` picks palette + a few flat shapes."""
-    x, y, w, h = int(x), int(y), int(w), int(h)
-    d.rectangle([x, y, x + w, y + h], outline=RULE, width=1)
-    skies = {
-        "drone": (232, 214, 178), "rubble": (203, 196, 184),
-        "storm": (96, 116, 138), "parliament": (206, 220, 232),
-        "tanker": (178, 205, 224), "court": (224, 216, 200),
-        "desert": (238, 214, 160), "market": (214, 226, 214),
-        "city": (190, 198, 210), "flag": (206, 220, 232),
-        "scales": (226, 218, 202), "chip": (30, 42, 58),
-        "chess": (226, 214, 188),
-    }
-    d.rectangle([x + 1, y + 1, x + w - 1, y + h - 1], fill=skies[kind])
-    cx, cy = x + w // 2, y + h // 2
-
-    if h <= 60:
-        # Compact strip for the mid-story boxes: sky, ground band, one
-        # emblem per kind, all positioned as fractions of the box.
-        grounds = {"drone": (150, 118, 74), "rubble": (96, 88, 78),
-                   "storm": (52, 66, 84), "parliament": (120, 130, 120),
-                   "tanker": (46, 92, 128), "court": (110, 100, 84),
-                   "desert": (214, 178, 116), "market": (90, 110, 90),
-                   "city": (70, 78, 90), "flag": (240, 210, 60),
-                   "scales": (120, 104, 78), "chip": (30, 42, 58),
-                   "chess": (226, 214, 188)}
-        d.rectangle([x + 1, y + h - 10, x + w - 1, y + h - 1],
-                    fill=grounds[kind])
-        if kind in ("drone", "storm"):
-            d.ellipse([cx - 16, cy - 12, cx + 16, cy + 2], fill=(52, 52, 52))
-            d.line([(cx - 28, cy - 8), (cx + 28, cy - 8)], fill=(52, 52, 52),
-                   width=2)
-            if kind == "storm":
-                for i in range(3):
-                    rx = x + w // 4 + i * w // 4
-                    d.line([(rx, cy + 6), (rx - 4, cy + 16)],
-                           fill=(180, 200, 220), width=2)
-        elif kind in ("rubble", "city"):
-            for bx, bh in ((0.08, 0.55), (0.38, 0.75), (0.68, 0.5)):
-                px = x + int(bx * w)
-                d.rectangle([px, y + h - 10 - int(bh * h), px + int(0.2 * w),
-                             y + h - 10], fill=(110, 100, 88))
-        elif kind == "tanker":
-            d.rectangle([x + int(0.15 * w), y + h - 26, x + int(0.85 * w),
-                         y + h - 10], fill=(150, 40, 40))
-            d.rectangle([x + int(0.68 * w), y + h - 36, x + int(0.8 * w),
-                         y + h - 26], fill=(240, 240, 240))
-        elif kind in ("parliament", "court"):
-            for i in range(4):
-                px = x + int(0.14 * w) + i * int(0.2 * w)
-                d.rectangle([px, y + 8, px + 8, y + h - 10],
-                            fill=(240, 236, 224))
-        elif kind == "desert":
-            d.ellipse([x + w - 26, y + 4, x + w - 8, y + 22],
-                      fill=(250, 200, 90))
-            d.polygon([(x + 1, y + h - 10), (x + w // 3, y + h // 3),
-                       (x + 2 * w // 3, y + h - 10)], fill=(196, 158, 96))
-        elif kind == "market":
-            for i, bh in enumerate((0.5, 0.8, 0.4, 0.9, 0.6)):
-                px = x + int(0.12 * w) + i * int(0.16 * w)
-                col = GREEN if i % 2 == 0 else RED
-                d.rectangle([px, y + h - 10 - int(bh * (h - 14)),
-                             px + 10, y + h - 10], fill=col)
-        elif kind == "flag":
-            d.rectangle([x + 1, y + 1, x + w - 1, y + h // 2],
-                        fill=(70, 120, 190))
-        elif kind == "scales":
-            d.line([(cx, y + 6), (cx, y + h - 10)], fill=(80, 64, 40), width=2)
-            d.line([(cx - 20, y + 10), (cx + 20, y + 10)], fill=(80, 64, 40),
-                   width=2)
-            d.arc([cx - 28, y + 12, cx - 12, y + 28], 0, 180,
-                  fill=(150, 120, 60), width=2)
-            d.arc([cx + 12, y + 12, cx + 28, y + 28], 0, 180,
-                  fill=(150, 120, 60), width=2)
-        elif kind == "chip":
-            d.rectangle([cx - 18, cy - 12, cx + 18, cy + 12],
-                        fill=(70, 90, 120), outline=(180, 200, 220), width=2)
-            d.rectangle([cx - 8, cy - 5, cx + 8, cy + 5], fill=(30, 42, 58))
-        elif kind == "chess":
-            for r in range(2):
-                for c in range(8):
-                    if (r + c) % 2 == 0:
-                        d.rectangle([x + 6 + c * 12, y + 6 + r * 12,
-                                     x + 18 + c * 12, y + 18 + r * 12],
-                                    fill=(120, 90, 60))
-            d.ellipse([x + 14, y + h - 20, x + 30, y + h - 10],
-                      fill=(40, 40, 40))
-        return
-
-    if kind == "drone":
-        d.ellipse([x + w - 52, y + 10, x + w - 22, y + 40], fill=(250, 214, 110))
-        d.rectangle([x + 8, y + h - 26, x + w - 8, y + h - 1], fill=(150, 118, 74))
-        for bx in range(x + 14, x + w - 20, 26):
-            d.rectangle([bx, y + h - 44, bx + 16, y + h - 26], fill=(120, 96, 62))
-        d.ellipse([cx - 26, cy - 26, cx + 26, cy + 6], fill=(52, 52, 52))
-        d.line([(cx - 44, cy - 12), (cx - 26, cy - 12)], fill=(52, 52, 52), width=3)
-        d.line([(cx + 26, cy - 12), (cx + 44, cy - 12)], fill=(52, 52, 52), width=3)
-        d.ellipse([cx - 52, cy - 16, cx - 38, cy - 8], fill=(30, 30, 30))
-        d.ellipse([cx + 38, cy - 16, cx + 52, cy - 8], fill=(30, 30, 30))
-        d.line([(cx - 8, cy + 6), (cx - 8, cy + 22)], fill=(52, 52, 52), width=2)
-    elif kind == "rubble":
-        d.rectangle([x + 1, y + h - 22, x + w - 1, y + h - 1], fill=(96, 88, 78))
-        for bx, bh in ((12, 52), (58, 34), (104, 62)):
-            d.rectangle([x + bx, y + h - 22 - bh, x + bx + 34, y + h - 22],
-                        fill=(140, 130, 118))
-            d.rectangle([x + bx + 6, y + h - 22 - bh + 8, x + bx + 14,
-                         y + h - 22 - bh + 18], fill=(60, 54, 46))
-        d.polygon([(x + w - 70, y + h - 22), (x + w - 30, y + h - 60),
-                   (x + w - 6, y + h - 22)], fill=(110, 100, 88))
-        d.line([(x + 10, y + 14), (x + w - 10, y + 30)], fill=(120, 112, 100),
-               width=2)
-    elif kind == "storm":
-        d.ellipse([x + 14, y + 8, x + 84, y + 44], fill=(70, 84, 100))
-        d.ellipse([x + 60, y + 20, x + 140, y + 56], fill=(58, 70, 86))
-        d.ellipse([x + w - 90, y + 6, x + w - 16, y + 38], fill=(70, 84, 100))
-        for i in range(5):
-            rx = x + 20 + i * 34
-            d.line([(rx, y + 62), (rx - 8, y + 92)], fill=(180, 200, 220), width=2)
-        d.rectangle([x + 1, y + h - 18, x + w - 1, y + h - 1], fill=(52, 66, 84))
-        d.ellipse([cx - 14, cy - 34, cx + 14, cy - 6], fill=(250, 214, 110))
-    elif kind == "parliament":
-        d.rectangle([x + 1, y + h - 30, x + w - 1, y + h - 1], fill=(120, 130, 120))
-        d.rectangle([cx - 46, y + 26, cx + 46, y + h - 30], fill=(168, 152, 120))
-        d.polygon([(cx - 56, y + 26), (cx, y + 6), (cx + 56, y + 26)],
-                  fill=(140, 122, 92))
-        for i in range(4):
-            px = cx - 38 + i * 22
-            d.rectangle([px, y + 40, px + 8, y + h - 30], fill=(240, 236, 224))
-        d.ellipse([cx - 6, cy - 8, cx + 6, cy + 4], fill=(163, 22, 33))
-    elif kind == "tanker":
-        d.rectangle([x + 1, y + h - 34, x + w - 1, y + h - 1], fill=(46, 92, 128))
-        for i in range(4):
-            wx = x + 12 + i * 40
-            d.arc([wx, y + h - 44, wx + 34, y + h - 22], 180, 360,
-                  fill=(220, 235, 245), width=2)
-        d.rectangle([x + 22, y + h - 66, x + w - 30, y + h - 34], fill=(150, 40, 40))
-        d.rectangle([x + w - 52, y + h - 88, x + w - 30, y + h - 66],
-                    fill=(240, 240, 240))
-        d.line([(x + w - 41, y + h - 88), (x + w - 41, y + h - 104)],
-               fill=(60, 60, 60), width=3)
-        d.ellipse([x + 16, y + 12, x + 40, y + 36], fill=(250, 214, 110))
-    elif kind == "court":
-        d.rectangle([x + 1, y + h - 24, x + w - 1, y + h - 1], fill=(110, 100, 84))
-        for i in range(5):
-            px = x + 16 + i * 30
-            d.rectangle([px, y + 22, px + 12, y + h - 24], fill=(232, 226, 210))
-        d.rectangle([x + 8, y + 12, x + w - 8, y + 24], fill=(180, 164, 132))
-        d.ellipse([cx - 10, cy - 30, cx + 10, cy - 10], fill=(250, 214, 110))
-    elif kind == "desert":
-        d.ellipse([x + w - 48, y + 8, x + w - 18, y + 38], fill=(250, 200, 90))
-        d.polygon([(x + 1, y + h - 1), (x + 60, y + 34), (x + 130, y + h - 1)],
-                  fill=(196, 158, 96))
-        d.polygon([(x + 90, y + h - 1), (x + 150, y + 48), (x + w - 1, y + h - 1)],
-                  fill=(176, 138, 82))
-        d.rectangle([x + 1, y + h - 16, x + w - 1, y + h - 1], fill=(214, 178, 116))
-        d.line([(cx - 30, y + h - 16), (cx + 30, y + h - 16)], fill=(120, 88, 50),
-               width=2)
-    elif kind == "market":
-        d.rectangle([x + 1, y + h - 20, x + w - 1, y + h - 1], fill=(90, 110, 90))
-        bars = [34, 52, 28, 62, 44, 70, 38]
-        for i, bh in enumerate(bars):
-            bx = x + 16 + i * 20
-            col = GREEN if i % 2 == 0 else RED
-            d.rectangle([bx, y + h - 20 - bh, bx + 12, y + h - 20], fill=col)
-        d.line([(x + 10, y + 18), (x + w - 10, y + 18)], fill=(60, 60, 60), width=2)
-        d.text((x + 12, y + 22), "4.3%", font=font(SANS_B, 16), fill=RED)
-    elif kind == "city":
-        for bx, bh in ((10, 58), (44, 78), (82, 48), (116, 66)):
-            d.rectangle([x + bx, y + h - 18 - bh, x + bx + 28, y + h - 18],
-                        fill=(90, 100, 116))
-            for wy in range(y + h - 18 - bh + 8, y + h - 26, 14):
-                d.rectangle([x + bx + 5, wy, x + bx + 11, wy + 6],
-                            fill=(250, 220, 130))
-        d.rectangle([x + 1, y + h - 18, x + w - 1, y + h - 1], fill=(70, 78, 90))
-        d.ellipse([x + w - 42, y + 10, x + w - 16, y + 36], fill=(240, 240, 240))
-    elif kind == "flag":
-        d.rectangle([x + 1, y + 1, x + w - 1, y + h // 2], fill=(70, 120, 190))
-        d.rectangle([x + 1, y + h // 2, x + w - 1, y + h - 1], fill=(240, 210, 60))
-        d.line([(x + 12, y + 8), (x + 12, y + h - 8)], fill=(90, 70, 40), width=3)
-        d.ellipse([cx - 18, cy - 26, cx + 18, cy + 10], fill=(250, 250, 250))
-    elif kind == "scales":
-        d.line([(cx, y + 16), (cx, y + h - 22)], fill=(80, 64, 40), width=3)
-        d.line([(cx - 34, y + 22), (cx + 34, y + 22)], fill=(80, 64, 40), width=3)
-        for s in (-1, 1):
-            d.line([(cx + s * 34, y + 22), (cx + s * 22, y + 52)],
-                   fill=(80, 64, 40), width=2)
-            d.line([(cx + s * 34, y + 22), (cx + s * 46, y + 52)],
-                   fill=(80, 64, 40), width=2)
-            d.arc([cx + s * 34 - 12, y + 44, cx + s * 34 + 12, y + 66], 0, 180,
-                  fill=(150, 120, 60), width=3)
-        d.rectangle([x + 1, y + h - 18, x + w - 1, y + h - 1], fill=(120, 104, 78))
-    elif kind == "chip":
-        d.rectangle([cx - 34, cy - 26, cx + 34, cy + 26], fill=(70, 90, 120),
-                    outline=(180, 200, 220), width=2)
-        d.rectangle([cx - 16, cy - 12, cx + 16, cy + 12], fill=(30, 42, 58))
-        for i in range(4):
-            px = cx - 26 + i * 18
-            d.line([(px, cy - 26), (px, cy - 38)], fill=(180, 200, 220), width=2)
-            d.line([(px, cy + 26), (px, cy + 38)], fill=(180, 200, 220), width=2)
-        for i in range(3):
-            py = cy - 16 + i * 16
-            d.line([(cx - 34, py), (cx - 46, py)], fill=(180, 200, 220), width=2)
-            d.line([(cx + 34, py), (cx + 46, py)], fill=(180, 200, 220), width=2)
-    elif kind == "chess":
-        for r in range(4):
-            for c in range(8):
-                if (r + c) % 2 == 0:
-                    d.rectangle([x + 8 + c * 18, y + 10 + r * 18,
-                                 x + 26 + c * 18, y + 28 + r * 18],
-                                fill=(120, 90, 60))
-        d.ellipse([x + 30, y + h - 34, x + 54, y + h - 10], fill=(40, 40, 40))
-        d.rectangle([x + 34, y + h - 52, x + 50, y + h - 34], fill=(40, 40, 40))
-        d.ellipse([x + 96, y + h - 34, x + 120, y + h - 10], fill=(240, 236, 224),
-                  outline=(120, 110, 96))
-        d.rectangle([x + 100, y + h - 52, x + 116, y + h - 34],
-                    fill=(240, 236, 224), outline=(120, 110, 96))
-
-
-# --------------------------------------------------------------------- data
-HEROES = [
-    dict(pin=1, kind="parliament", kicker="BRUSSELS  ·  EUROPEAN UNION", conf="OFFICIAL",
-         head="EU summit ends in stalemate over Ukraine loan",
-         body=("Brussels summit ends in deadlock: no agreement on the "
-               "€45B loan for Ukraine or the 2028-2034 budget. The "
-               "decision is deferred to December."),
-         why="Ukraine's 2027 financing hangs on a December deal that "
+STORIES = [
+    Story(
+        num=1, region="BRUSSELS - EUROPEAN UNION", art="parliament",
+        trust="OFFICIAL",
+        headline="EU summit ends in stalemate over Ukraine loan",
+        summary=("Brussels summit ends in deadlock: no agreement on the "
+                 "\u20ac45B loan for Ukraine or the 2028-2034 budget. The "
+                 "decision is deferred to December."),
+        why=("Ukraine's 2027 financing hangs on a December deal that "
              "still has no majority behind it."),
-    dict(pin=2, kind="tanker", kicker="STRAIT OF HORMUZ  ·  MIDDLE EAST", conf="REPORTED",
-         head="Hormuz crisis: tankers hit mines, oil nears $100",
-         body=("Iran keeps the strait shut as tankers hit sea mines and "
-               "US blockade strikes are reported. Brent crude is surging "
-               "toward $100 a barrel."),
-         why="A fifth of the world's oil passes through Hormuz — a long "
+        pin=(0.485, 0.20),
+    ),
+    Story(
+        num=2, region="STRAIT OF HORMUZ - MIDDLE EAST", art="tanker",
+        trust="REPORTED",
+        headline="Hormuz crisis: tankers hit mines, oil nears $100",
+        summary=("Iran keeps the strait shut as tankers hit sea mines and "
+                 "US blockade strikes are reported. Brent crude is surging "
+                 "toward $100 a barrel."),
+        why=("A fifth of the world's oil passes through Hormuz -- a long "
              "closure lands on every economy."),
-    dict(pin=3, kind="drone", kicker="UKRAINE  ·  WAR", conf="REPORTED",
-         head="Russia launches 155 drones at Ukraine overnight",
-         body=("Russia launched 155 drones at Ukraine overnight. "
-               "Ukrainian strikes have cut Russian oil refining capacity "
-               "to a 20-year low, and Kyiv proposes a Black Sea ceasefire."),
-         why="Both sides are targeting energy — the war's pressure now "
+        pin=(0.605, 0.335),
+    ),
+    Story(
+        num=3, region="UKRAINE - WAR", art="drone",
+        trust="REPORTED",
+        headline="Russia launches 155 drones at Ukraine overnight",
+        summary=("Russia launched 155 drones at Ukraine overnight. "
+                 "Ukrainian strikes have cut Russian oil refining "
+                 "capacity to a 20-year low, and Kyiv proposes a Black "
+                 "Sea ceasefire."),
+        why=("Both sides are targeting energy -- the war's pressure now "
              "runs through fuel and power."),
+        pin=(0.55, 0.165),
+    ),
+    Story(
+        num=4, region="GAMING", art="chart",
+        trust="REPORTED",
+        headline="GTA VI shatters records: $3.8B in day-one sales",
+        summary=("The biggest entertainment launch in history -- $3.8 "
+                 "billion in a single day."),
+        why="",
+        pin=(0.15, 0.30),
+    ),
+    Story(
+        num=5, region="SPACE", art="orbit",
+        trust="OFFICIAL",
+        headline="SpaceX wins FCC approval for Starmind",
+        summary=("Up to one million orbital AI data centers in space "
+                 "by 2040."),
+        why="",
+        pin=(0.105, 0.215),
+    ),
+    Story(
+        num=6, region="CONGO - AFRICA", art="acacia",
+        trust="REPORTED",
+        headline="Congo Ebola passes 12,000 cases; 16 hunger hotspots",
+        summary=("The UN names 16 global hunger hotspots as the "
+                 "outbreak grows."),
+        why="",
+        pin=(0.525, 0.475),
+    ),
+    Story(
+        num=7, region="UNITED STATES", art="storm",
+        trust="REPORTED",
+        headline="Thanksgiving storms cut power; cyber breach probed",
+        summary=("Storms knock out power across the US; a breach "
+                 "investigation hits the US Air Force cloud platform."),
+        why="",
+        pin=(0.185, 0.255),
+    ),
+    Story(
+        num=8, region="NEW ZEALAND", art="beehive",
+        trust="OFFICIAL",
+        headline="Coalition falls one seat short of a majority",
+        summary=("New Zealand's ruling coalition is one seat short of "
+                 "a parliamentary majority."),
+        why="",
+        pin=(0.93, 0.70),
+    ),
 ]
 
-MIDS = [
-    dict(pin=4, kind="market", kicker="GAMING",
-         head="GTA VI shatters records: $3.8B in day-one sales",
-         body="The biggest entertainment launch in history — $3.8 billion in a single day.",
-         conf="REPORTED"),
-    dict(pin=5, kind="chip", kicker="SPACE",
-         head="SpaceX wins FCC approval for Starmind",
-         body="Up to one million orbital AI data centers in space by 2040.",
-         conf="OFFICIAL"),
-    dict(pin=6, kind="desert", kicker="CONGO  ·  AFRICA",
-         head="Congo Ebola passes 12,000 cases; 16 hunger hotspots",
-         body="The UN names 16 global hunger hotspots as the outbreak grows.",
-         conf="REPORTED"),
-    dict(pin=7, kind="storm", kicker="UNITED STATES",
-         head="Thanksgiving storms cut power; cyber breach probed",
-         body="Storms knock out power across the US; a breach investigation hits the US Air Force cloud platform.",
-         conf="REPORTED"),
-    dict(pin=8, kind="parliament", kicker="NEW ZEALAND",
-         head="Coalition falls one seat short of a majority",
-         body="New Zealand's ruling coalition is one seat short of a parliamentary majority.",
-         conf="OFFICIAL"),
-]
+HEROES = STORIES[:3]
+MIDS = STORIES[3:]
 
-# (region, text) — index of the same 8 stories the poster tells
-BRIEFS = [
-    ("EUROPE", "EU SUMMIT STALEMATE — Brussels ends in deadlock; the €45B Ukraine loan and the 2028-2034 budget are deferred to December."),
-    ("MIDDLE EAST", "STRAIT OF HORMUZ CRISIS — Iran keeps the strait shut, tankers hit sea mines, Brent crude surges toward $100 a barrel."),
-    ("EUROPE", "RUSSIA-UKRAINE — 155 drones launched at Ukraine overnight; Ukrainian strikes cut Russian refining capacity to a 20-year low; Kyiv proposes a Black Sea ceasefire."),
-    ("NORTH AMERICA", "GTA VI RECORD LAUNCH — $3.8 billion in day-one sales, the biggest entertainment launch in history."),
-    ("NORTH AMERICA", "SPACEX STARMIND — FCC approval for up to one million orbital AI data centers in space by 2040."),
-    ("AFRICA", "CONGO EBOLA & HUNGER — the outbreak passes 12,000 cases; the UN names 16 global hunger hotspots."),
-    ("NORTH AMERICA", "THANKSGIVING STORMS & CYBER BREACH — storms knock out power across the US; a breach investigation hits the US Air Force cloud platform."),
-    ("OCEANIA", "NEW ZEALAND — the ruling coalition falls one seat short of a parliamentary majority."),
-]
+# Index blurbs, derived from the table so the two can never drift apart.
+BRIEF_LABEL = {
+    1: "EUROPE", 2: "MIDDLE EAST", 3: "EUROPE", 4: "NORTH AMERICA",
+    5: "NORTH AMERICA", 6: "AFRICA", 7: "NORTH AMERICA", 8: "OCEANIA",
+}
+BRIEF_TEXT = {
+    1: "EU SUMMIT STALEMATE -- Brussels ends in deadlock; the \u20ac45B "
+       "Ukraine loan and the 2028-2034 budget are deferred to December.",
+    2: "STRAIT OF HORMUZ CRISIS -- Iran keeps the strait shut, tankers "
+       "hit sea mines, Brent crude surges toward $100 a barrel.",
+    3: "RUSSIA-UKRAINE -- 155 drones launched at Ukraine overnight; "
+       "Ukrainian strikes cut Russian refining capacity to a 20-year "
+       "low; Kyiv proposes a Black Sea ceasefire.",
+    4: "GTA VI RECORD LAUNCH -- $3.8 billion in day-one sales, the "
+       "biggest entertainment launch in history.",
+    5: "SPACEX STARMIND -- FCC approval for up to one million orbital "
+       "AI data centers in space by 2040.",
+    6: "CONGO EBOLA & HUNGER -- the outbreak passes 12,000 cases; the "
+       "UN names 16 global hunger hotspots.",
+    7: "THANKSGIVING STORMS & CYBER BREACH -- storms knock out power "
+       "across the US; a breach investigation hits the US Air Force "
+       "cloud platform.",
+    8: "NEW ZEALAND -- the ruling coalition falls one seat short of a "
+       "parliamentary majority.",
+}
+BRIEFS = [(BRIEF_LABEL[s.num], BRIEF_TEXT[s.num]) for s in STORIES]
 
+# The six numbers that frame the day, for the strip under the masthead.
 STATS = [
-    ("€45B", "loan for Ukraine the EU failed to agree"),
-    ("$100", "a barrel — where Brent crude is heading"),
+    ("\u20ac45B", "loan for Ukraine the EU failed to agree"),
+    ("$100", "a barrel -- where Brent crude is heading"),
     ("155", "drones Russia launched at Ukraine overnight"),
-    ("$3.8B", "GTA VI day-one sales — an all-time record"),
+    ("$3.8B", "GTA VI day-one sales -- an all-time record"),
     ("1m", "orbital AI data centers approved for SpaceX"),
     ("12,000", "Ebola cases passed in Congo"),
 ]
 
+# The day in chronological order, for the rail beside the map.
 TIMELINE = [
     ("OVERNIGHT", "Russia launches 155 drones at Ukraine"),
     ("MORNING", "EU summit ends without a Ukraine loan deal"),
@@ -386,140 +198,421 @@ TIMELINE = [
     ("LATE", "UN names 16 hunger hotspots; NZ coalition one seat short"),
 ]
 
-# Rough continent blobs on the map panel (x, y fractions of the panel).
-LAND = [
-    [(0.03, 0.28), (0.10, 0.14), (0.20, 0.12), (0.26, 0.22), (0.22, 0.38),
-     (0.16, 0.48), (0.10, 0.44), (0.05, 0.38)],          # North America
+TRUST_COLOURS = {"OFFICIAL": ACCENT, "REPORTED": TRUST, "CLAIM": GOLD}
+
+
+# --------------------------------------------------------------------------
+# Page: a thin drawing surface with text flow.
+#
+# Everything layout-related goes through this class so the section code in
+# render() reads as a list of intentions ("write this headline here")
+# instead of raw coordinate arithmetic.
+# --------------------------------------------------------------------------
+
+class Page:
+    def __init__(self):
+        self.img = Image.new("RGB", (PAGE_W, PAGE_H), PAPER)
+        self.d = ImageDraw.Draw(self.img)
+        # Fonts are loaded once; sections ask for them by role.
+        self.f_masthead = load_font(SERIF_B, 47)
+        self.f_dateline = load_font(SANS_B, 13)
+        self.f_deck = load_font(SANS, 10)
+        self.f_statnum = load_font(SERIF_B, 21)
+        self.f_kicker = load_font(SANS_B, 11)
+        self.f_headline = load_font(SERIF_B, 16)
+        self.f_headline_s = load_font(SERIF_B, 12)
+        self.f_body = load_font(SANS, 11)
+        self.f_small = load_font(SANS, 10)
+        self.f_micro = load_font(SANS, 9)
+        self.f_micro_b = load_font(SANS_B, 9)
+        self.f_pin = load_font(SERIF_B, 13)
+
+    # -- measuring ------------------------------------------------------
+    def width_of(self, text, font):
+        return self.d.textlength(text, font=font)
+
+    def wrap(self, text, font, width):
+        """Split `text` into lines that each fit inside `width` pixels."""
+        lines = []
+        current = ""
+        for word in text.split():
+            trial = word if not current else current + " " + word
+            if self.width_of(trial, font) <= width:
+                current = trial
+            else:
+                if current:
+                    lines.append(current)
+                current = word
+        if current:
+            lines.append(current)
+        return lines
+
+    # -- primitives -----------------------------------------------------
+    def write(self, x, y, width, text, font, fill=INK, leading=3,
+              limit=None):
+        """Draw a wrapped paragraph; return the y just below it."""
+        lines = self.wrap(text, font, width)
+        if limit is not None:
+            lines = lines[:limit]
+        for line in lines:
+            self.d.text((x, y), line, font=font, fill=fill)
+            y += font.size + leading
+        return y
+
+    def rule(self, x0, y, x1, weight=1, fill=LINEC):
+        self.d.line([(x0, y), (x1, y)], fill=fill, width=weight)
+
+    def frame(self, box, fill=None, outline=LINEC):
+        x, y, w, h = box
+        corners = [x, y, x + w, y + h]
+        if fill is not None:
+            self.d.rectangle(corners, fill=fill)
+        self.d.rectangle(corners, outline=outline, width=1)
+
+    def chip(self, x, y, label, fill):
+        """Small filled trust tag; returns the x of its right edge."""
+        w = self.width_of(label, self.f_micro_b) + 10
+        self.d.rounded_rectangle([x, y, x + w, y + 15], radius=3,
+                                 fill=fill)
+        self.d.text((x + 5, y + 2), label, font=self.f_micro_b,
+                    fill=(255, 255, 255))
+        return x + w
+
+    def pin_badge(self, cx, cy, num, radius=8):
+        """Red numbered disc, as used on scenes and on the map."""
+        self.d.ellipse([cx - radius, cy - radius, cx + radius,
+                        cy + radius], fill=ACCENT,
+                       outline=(255, 255, 255), width=1)
+        label = str(num)
+        tw = self.width_of(label, self.f_micro_b)
+        self.d.text((cx - tw / 2, cy - 5), label, font=self.f_micro_b,
+                    fill=(255, 255, 255))
+
+
+# --------------------------------------------------------------------------
+# Scene painters. Each receives the Page, a box (x, y, w, h) and its
+# Story, and fills the box with a flat emblem of the story. They are kept
+# deliberately simple: a sky, a ground, one recognisable silhouette.
+# --------------------------------------------------------------------------
+
+def _sky(page, box, top, ground, ground_h=10):
+    x, y, w, h = box
+    page.d.rectangle([x + 1, y + 1, x + w - 1, y + h - 1], fill=top)
+    page.d.rectangle([x + 1, y + h - ground_h, x + w - 1, y + h - 1],
+                     fill=ground)
+
+
+def paint_parliament(page, box, story):
+    x, y, w, h = box
+    _sky(page, box, (206, 220, 232), (120, 130, 120), 12)
+    cx = x + w // 2
+    base = y + h - 12
+    page.d.rectangle([cx - w // 3, y + h // 3, cx + w // 3, base],
+                     fill=(168, 152, 120))
+    page.d.polygon([(cx - w // 3 - 8, y + h // 3), (cx, y + 6),
+                    (cx + w // 3 + 8, y + h // 3)], fill=(140, 122, 92))
+    for i in range(4):
+        px = cx - w // 4 + i * (w // 6)
+        page.d.rectangle([px, y + h // 3 + 10, px + 7, base],
+                         fill=(240, 236, 224))
+
+
+def paint_tanker(page, box, story):
+    x, y, w, h = box
+    _sky(page, box, (178, 205, 224), (46, 92, 128), h // 3)
+    sea = y + h - h // 3
+    page.d.rectangle([x + w // 8, sea - 14, x + 7 * w // 8, sea + 4],
+                     fill=(150, 40, 40))
+    page.d.rectangle([x + 5 * w // 8, sea - 26, x + 7 * w // 8, sea - 14],
+                     fill=(240, 240, 240))
+    for i in range(3):
+        wx = x + 14 + i * (w // 3)
+        page.d.arc([wx, sea + 2, wx + 30, sea + 16], 180, 360,
+                   fill=(220, 235, 245), width=2)
+    page.d.ellipse([x + 10, y + 6, x + 28, y + 24], fill=(250, 214, 110))
+
+
+def paint_drone(page, box, story):
+    x, y, w, h = box
+    _sky(page, box, (232, 214, 178), (150, 118, 74), 12)
+    cx, cy = x + w // 2, y + h // 2 - 4
+    page.d.ellipse([cx - 22, cy - 12, cx + 22, cy + 10], fill=(52, 52, 52))
+    page.d.line([(cx - 40, cy - 4), (cx + 40, cy - 4)], fill=(52, 52, 52),
+                width=3)
+    page.d.ellipse([cx - 48, cy - 8, cx - 36, cy], fill=(30, 30, 30))
+    page.d.ellipse([cx + 36, cy - 8, cx + 48, cy], fill=(30, 30, 30))
+    for bx in range(x + 12, x + w - 24, 30):
+        page.d.rectangle([bx, y + h - 26, bx + 16, y + h - 12],
+                         fill=(120, 96, 62))
+
+
+def paint_chart(page, box, story):
+    x, y, w, h = box
+    _sky(page, box, (214, 226, 214), (90, 110, 90), 10)
+    heights = (0.35, 0.55, 0.3, 0.7, 0.5, 0.95, 0.62)
+    base = y + h - 10
+    for i, frac in enumerate(heights):
+        bx = x + 10 + i * ((w - 20) // len(heights))
+        col = LEAF if i % 2 == 0 else ACCENT
+        page.d.rectangle([bx, base - int(frac * (h - 22)), bx + 10, base],
+                         fill=col)
+    page.d.text((x + 10, y + 5), "$3.8B", font=page.f_headline_s,
+                fill=ACCENT)
+
+
+def paint_orbit(page, box, story):
+    x, y, w, h = box
+    _sky(page, box, (24, 34, 52), (24, 34, 52), 1)
+    cx, cy = x + w // 2, y + h + h // 4
+    for r in (w // 3, w // 2, 2 * w // 3):
+        page.d.ellipse([cx - r, cy - r // 2, cx + r, cy + r // 2],
+                       outline=(120, 160, 200), width=1)
+    page.d.ellipse([cx - 16, cy - 10, cx + 16, cy + 10], fill=(70, 90, 120),
+                   outline=(180, 200, 220), width=2)
+    page.d.rectangle([cx - 30, cy - 4, cx - 18, cy + 4], fill=(90, 130, 180))
+    page.d.rectangle([cx + 18, cy - 4, cx + 30, cy + 4], fill=(90, 130, 180))
+    for sx, sy in ((0.15, 0.2), (0.8, 0.15), (0.65, 0.45), (0.3, 0.55)):
+        px, py = x + int(sx * w), y + int(sy * h)
+        page.d.ellipse([px, py, px + 3, py + 3], fill=(240, 240, 230))
+
+
+def paint_acacia(page, box, story):
+    x, y, w, h = box
+    _sky(page, box, (238, 214, 160), (214, 178, 116), 12)
+    cx = x + w // 2
+    base = y + h - 12
+    page.d.line([(cx, base), (cx - 4, y + h // 3)], fill=(110, 82, 48),
+                width=4)
+    page.d.line([(cx - 4, y + h // 3), (cx - w // 4, y + h // 5)],
+                fill=(110, 82, 48), width=3)
+    page.d.line([(cx - 4, y + h // 3), (cx + w // 4, y + h // 5)],
+                fill=(110, 82, 48), width=3)
+    page.d.ellipse([cx - w // 3, y + 4, cx + w // 3, y + h // 4],
+                   fill=(86, 116, 62))
+    page.d.ellipse([x + w - 30, y + 6, x + w - 12, y + 24],
+                   fill=(250, 200, 90))
+
+
+def paint_storm(page, box, story):
+    x, y, w, h = box
+    _sky(page, box, (96, 116, 138), (52, 66, 84), 12)
+    page.d.ellipse([x + 10, y + 6, x + w // 2, y + 30], fill=(70, 84, 100))
+    page.d.ellipse([x + w // 3, y + 14, x + w - 12, y + 40],
+                   fill=(58, 70, 86))
+    for i in range(5):
+        rx = x + 16 + i * (w // 5)
+        page.d.line([(rx, y + h - 30), (rx - 6, y + h - 14)],
+                    fill=(180, 200, 220), width=2)
+    cx = x + w // 2
+    page.d.polygon([(cx, y + h - 34), (cx - 7, y + h - 18),
+                    (cx + 1, y + h - 18), (cx - 4, y + h - 6)],
+                   fill=(250, 214, 110))
+
+
+def paint_beehive(page, box, story):
+    x, y, w, h = box
+    _sky(page, box, (206, 220, 232), (120, 130, 120), 12)
+    cx = x + w // 2
+    base = y + h - 12
+    tiers = 4
+    for i in range(tiers):
+        tw = int(w * 0.62 * (1 - i * 0.16))
+        ty = base - (i + 1) * (h // 6)
+        page.d.rectangle([cx - tw // 2, ty, cx + tw // 2, ty + h // 6],
+                         fill=(176, 158, 122), outline=(120, 104, 78))
+    page.d.rectangle([cx - w // 3, base - 6, cx + w // 3, base],
+                     fill=(140, 122, 92))
+
+
+PAINTERS = {
+    "parliament": paint_parliament,
+    "tanker": paint_tanker,
+    "drone": paint_drone,
+    "chart": paint_chart,
+    "orbit": paint_orbit,
+    "acacia": paint_acacia,
+    "storm": paint_storm,
+    "beehive": paint_beehive,
+}
+
+
+def paint_scene(page, box, story):
+    box = tuple(int(v) for v in box)
+    page.frame(box)
+    PAINTERS[story.art](page, box, story)
+
+
+# --------------------------------------------------------------------------
+# The map: rough continent silhouettes with one pin per story.
+# --------------------------------------------------------------------------
+
+CONTINENTS = [
+    [(0.03, 0.30), (0.10, 0.15), (0.20, 0.12), (0.26, 0.22), (0.22, 0.38),
+     (0.16, 0.48), (0.10, 0.45), (0.05, 0.38)],            # North America
     [(0.24, 0.60), (0.30, 0.56), (0.33, 0.66), (0.29, 0.80), (0.25, 0.72)],
     [(0.46, 0.18), (0.52, 0.14), (0.55, 0.24), (0.50, 0.30), (0.46, 0.26)],
     [(0.48, 0.34), (0.56, 0.32), (0.60, 0.44), (0.58, 0.62), (0.52, 0.66),
      (0.49, 0.50)],                                        # Africa
     [(0.58, 0.14), (0.72, 0.10), (0.86, 0.14), (0.92, 0.26), (0.84, 0.34),
-     (0.76, 0.44), (0.68, 0.40), (0.62, 0.28)],          # Asia
+     (0.76, 0.44), (0.68, 0.40), (0.62, 0.28)],            # Asia
     [(0.86, 0.66), (0.92, 0.64), (0.94, 0.72), (0.88, 0.74)],  # Oceania
 ]
-PINS = [  # (pin no, fx, fy) — must match the 8 stories
-    (1, 0.49, 0.20), (2, 0.60, 0.33), (3, 0.55, 0.17),
-    (4, 0.15, 0.30), (5, 0.11, 0.22), (6, 0.52, 0.48),
-    (7, 0.19, 0.26), (8, 0.93, 0.70),
-]
 
 
-def draw_map(d, x, y, w, h):
-    d.rectangle([x, y, x + w, y + h], fill=(196, 216, 232), outline=RULE)
-    for poly in LAND:
-        pts = [(x + fx * w, y + fy * h) for fx, fy in poly]
-        d.polygon(pts, fill=(232, 222, 196), outline=(150, 140, 110))
-    for num, fx, fy in PINS:
-        px, py = x + fx * w, y + fy * h
-        d.ellipse([px - 8, py - 8, px + 8, py + 8], fill=RED,
-                  outline=(255, 255, 255), width=1)
-        t = str(num)
-        tw = d.textlength(t, font=F_TINY_B)
-        d.text((px - tw / 2, py - 5), t, font=F_TINY_B, fill=(255, 255, 255))
-    d.text((x + 8, y + 6), "WHERE IT HAPPENED — 8 STORIES PINNED",
-           font=F_TINY_B, fill=(40, 60, 90))
+def paint_map(page, box):
+    x, y, w, h = box
+    page.d.rectangle([x, y, x + w, y + h], fill=(196, 216, 232),
+                     outline=LINEC)
+    for shape in CONTINENTS:
+        pts = [(x + fx * w, y + fy * h) for fx, fy in shape]
+        page.d.polygon(pts, fill=(232, 222, 196),
+                       outline=(150, 140, 110))
+    for story in STORIES:
+        fx, fy = story.pin
+        page.pin_badge(x + fx * w, y + fy * h, story.num)
+    page.d.text((x + 8, y + 6), "WHERE IT HAPPENED - 8 STORIES PINNED",
+                font=page.f_micro_b, fill=(40, 60, 90))
 
 
-# ------------------------------------------------------------------- build
-def build():
-    img = Image.new("RGB", (W, H), PAPER)
-    d = ImageDraw.Draw(img)
-    M = 16  # margin
+# --------------------------------------------------------------------------
+# Assembly. render() walks down the page section by section; each block
+# returns the y it finished at so the next one starts below it.
+# --------------------------------------------------------------------------
 
-    # Masthead
-    d.text((M, 8), "THE WORLD IN ONE IMAGE", font=F_TITLE, fill=INK)
-    d.text((W - M - d.textlength("FRIDAY 27 NOVEMBER 2026", font=F_SUB),
-            22), "FRIDAY 27 NOVEMBER 2026", font=F_SUB, fill=RED)
-    d.text((M, 58), "8 key stories  ·  daily briefing  ·  every fact checked today",
-           font=F_SMALL, fill=SOFT)
-    rule(d, M, 76, W - M, 2)
+def masthead(page):
+    d = page.d
+    d.text((MARGIN, 8), "THE WORLD IN ONE IMAGE", font=page.f_masthead,
+           fill=INK)
+    dateline = "FRIDAY 27 NOVEMBER 2026"
+    d.text((PAGE_W - MARGIN - page.width_of(dateline, page.f_dateline),
+            24), dateline, font=page.f_dateline, fill=ACCENT)
+    page.write(MARGIN, 62, PAGE_W - 2 * MARGIN,
+               "8 key stories  -  daily briefing  -  every fact checked "
+               "today", page.f_deck, fill=FADED)
+    page.rule(MARGIN, 80, PAGE_W - MARGIN, weight=2)
+    return 88
 
-    # Stat strip
-    y = 84
-    col_w = (W - 2 * M) / 6
-    for i, (num, lab) in enumerate(STATS):
-        cx = M + i * col_w
-        d.text((cx + 4, y), num, font=font(SERIF, 20), fill=RED)
-        para(d, cx + 4, y + 26, col_w - 10, lab, F_TINY, fill=SOFT, max_lines=2)
-    rule(d, M, 132, W - M)
 
-    # Heroes
-    y = 142
-    hw = (W - 2 * M - 16) / 3
-    for i, s in enumerate(HEROES):
-        hx = M + i * (hw + 8)
-        d.text((hx, y), s["kicker"], font=F_KICK, fill=RED)
-        conf = s["conf"]
-        cfill = RED if conf == "OFFICIAL" else (BLUE if conf == "REPORTED" else GOLD)
-        cw = d.textlength(conf, font=F_TINY_B) + 10
-        tag(d, hx + hw - cw, y - 1, conf, cfill)
-        scene(d, hx, y + 18, hw, 80, s["kind"])
-        d.text((hx + 6, y + 22), str(s["pin"]), font=font(SERIF, 13),
-               fill=(255, 255, 255),
-               stroke_width=2, stroke_fill=RED)
-        yy = para(d, hx, y + 102, hw, s["head"], F_HEAD, max_lines=2)
-        yy = para(d, hx, yy + 2, hw, s["body"], F_BODY, max_lines=3)
-        d.text((hx, yy + 4), "WHY IT MATTERS", font=F_TINY_B, fill=BLUE)
-        para(d, hx, yy + 18, hw, s["why"], F_SMALL, fill=SOFT, max_lines=2)
-    rule(d, M, 368, W - M)
+def stat_strip(page, y):
+    col_w = (PAGE_W - 2 * MARGIN) / len(STATS)
+    for i, (num, label) in enumerate(STATS):
+        cx = MARGIN + i * col_w + 4
+        page.d.text((cx, y), num, font=page.f_statnum, fill=ACCENT)
+        page.write(cx, y + 28, col_w - 10, label, page.f_micro,
+                   fill=FADED, limit=2)
+    page.rule(MARGIN, y + 52, PAGE_W - MARGIN)
+    return y + 62
 
-    # Map + timeline
-    y = 378
-    map_w = 480
-    draw_map(d, M, y, map_w, 110)
-    tx = M + map_w + 16
-    d.text((tx, y), "THE DAY IN ORDER", font=F_KICK, fill=RED)
+
+def hero_row(page, y):
+    gap = 8
+    w = (PAGE_W - 2 * MARGIN - 2 * gap) / 3
+    for i, story in enumerate(HEROES):
+        x = MARGIN + i * (w + gap)
+        page.d.text((x, y), story.region, font=page.f_kicker, fill=ACCENT)
+        label = story.trust
+        chip_w = page.width_of(label, page.f_micro_b) + 10
+        page.chip(x + w - chip_w, y - 1, label, TRUST_COLOURS[label])
+        paint_scene(page, (x, y + 18, w, 82), story)
+        page.pin_badge(x + 14, y + 32, story.num, radius=9)
+        yy = page.write(x, y + 106, w, story.headline, page.f_headline,
+                        limit=2)
+        yy = page.write(x, yy + 2, w, story.summary, page.f_body, limit=3)
+        page.d.text((x, yy + 4), "WHY IT MATTERS", font=page.f_micro_b,
+                    fill=TRUST)
+        page.write(x, yy + 18, w, story.why, page.f_small, fill=FADED,
+                   limit=2)
+    page.rule(MARGIN, y + 252, PAGE_W - MARGIN)
+    return y + 262
+
+
+def map_and_timeline(page, y):
+    map_w = 500
+    paint_map(page, (MARGIN, y, map_w, 118))
+    tx = MARGIN + map_w + 16
+    page.d.text((tx, y), "THE DAY IN ORDER", font=page.f_kicker,
+                fill=ACCENT)
     ty = y + 18
-    for lab, txt in TIMELINE:
-        d.text((tx, ty), lab, font=F_TINY_B, fill=BLUE)
-        para(d, tx + 78, ty, W - M - tx - 78, txt, F_SMALL, max_lines=1)
-        ty += 16
-    rule(d, M, 498, W - M)
+    for when, what in TIMELINE:
+        page.d.text((tx, ty), when, font=page.f_micro_b, fill=TRUST)
+        page.write(tx + 80, ty, PAGE_W - MARGIN - tx - 80, what,
+                   page.f_small, limit=1)
+        ty += 17
+    page.rule(MARGIN, y + 128, PAGE_W - MARGIN)
+    return y + 138
 
-    # Mid stories: one row of five
-    d.text((M, 506), "FIVE MORE STORIES", font=F_KICK, fill=RED)
-    mw = (W - 2 * M - 32) / 5
-    for row in range(1):
-        ry = 524 + row * 114
-        for col in range(5):
-            s = MIDS[row * 5 + col]
-            mx = M + col * (mw + 8)
-            scene(d, mx, ry, mw, 44, s["kind"])
-            d.text((mx + 4, ry + 3), str(s["pin"]), font=font(SERIF, 11),
-                   fill=(255, 255, 255), stroke_width=2, stroke_fill=RED)
-            d.text((mx, ry + 47), s["kicker"], font=F_TINY_B, fill=RED)
-            yy = para(d, mx, ry + 58, mw, s["head"], F_MID_HEAD, max_lines=2)
-            para(d, mx, yy + 1, mw, s["body"], F_TINY, fill=SOFT, max_lines=2)
-    rule(d, M, 652, W - M)
 
-    # Story index: two columns, region tag in bold
-    d.text((M, 660), "THE EIGHT STORIES — INDEX",
-           font=F_KICK, fill=RED)
-    bw = (W - 2 * M - 8) / 2
+def mid_row(page, y):
+    page.d.text((MARGIN, y), "FIVE MORE STORIES", font=page.f_kicker,
+                fill=ACCENT)
+    gap = 8
+    w = (PAGE_W - 2 * MARGIN - 4 * gap) / 5
+    top = y + 18
+    for i, story in enumerate(MIDS):
+        x = MARGIN + i * (w + gap)
+        paint_scene(page, (x, top, w, 44), story)
+        page.pin_badge(x + 11, top + 11, story.num, radius=7)
+        page.d.text((x, top + 48), story.region, font=page.f_micro_b,
+                    fill=ACCENT)
+        yy = page.write(x, top + 60, w, story.headline,
+                        page.f_headline_s, limit=2)
+        page.write(x, yy + 1, w, story.summary, page.f_micro, fill=FADED,
+                   limit=3)
+    page.rule(MARGIN, top + 118, PAGE_W - MARGIN)
+    return top + 128
+
+
+def story_index(page, y):
+    page.d.text((MARGIN, y), "THE EIGHT STORIES - INDEX",
+                font=page.f_kicker, fill=ACCENT)
+    gap = 8
+    w = (PAGE_W - 2 * MARGIN - gap) / 2
     rows = 4
-    for i, (region, txt) in enumerate(BRIEFS):
-        col, r = divmod(i, rows)
-        bx = M + col * (bw + 8)
-        by = 676 + r * 44
-        d.text((bx, by), region, font=F_TINY_B, fill=RED)
-        para(d, bx, by + 11, bw, txt, F_TINY, max_lines=3)
-    rule(d, M, 868, W - M)
+    for i, (label, text) in enumerate(BRIEFS):
+        col, row = divmod(i, rows)
+        x = MARGIN + col * (w + gap)
+        yy = y + 16 + row * 46
+        page.d.text((x, yy), label, font=page.f_micro_b, fill=ACCENT)
+        page.write(x, yy + 11, w, text, page.f_micro, limit=3)
+    page.rule(MARGIN, y + 16 + rows * 46 + 4, PAGE_W - MARGIN)
+    return y + 16 + rows * 46 + 12
 
-    # Footer: date check + legend
-    d.text((M, 876), "DATE CHECK", font=F_TINY_B, fill=RED)
-    para(d, M + 78, 876, 470,
-         "This page sums up Friday 27 Nov 2026 — all eight stories are "
-         "from that day's reporting. Nothing here is from before "
-         "13 Nov 2026.",
-         F_TINY, fill=SOFT, max_lines=2)
-    d.text((620, 876), "HOW SURE ARE WE?", font=F_TINY_B, fill=RED)
+
+def footer(page, y):
+    page.d.text((MARGIN, y), "DATE CHECK", font=page.f_micro_b,
+                fill=ACCENT)
+    page.write(MARGIN + 80, y, 460,
+               "This page sums up Friday 27 Nov 2026 -- all eight "
+               "stories are from that day's reporting. Nothing here is "
+               "from before 13 Nov 2026.",
+               page.f_micro, fill=FADED, limit=3)
+    page.d.text((620, y), "HOW SURE ARE WE?", font=page.f_micro_b,
+                fill=ACCENT)
     lx = 620
-    for label, col in (("OFFICIAL", RED), ("REPORTED", BLUE), ("CLAIM", GOLD)):
-        lx = tag(d, lx, 892, label, col) + 8
-    img.save("broadsheet.png", optimize=True)
-    print("wrote broadsheet.png", img.size)
+    for label in ("OFFICIAL", "REPORTED", "CLAIM"):
+        lx = page.chip(lx, y + 14, label, TRUST_COLOURS[label]) + 8
+    return y + 36
+
+
+def render():
+    page = Page()
+    y = masthead(page)
+    y = stat_strip(page, y)
+    y = hero_row(page, y)
+    y = map_and_timeline(page, y)
+    y = mid_row(page, y)
+    y = story_index(page, y)
+    footer(page, y)
+    return page.img
+
+
+def main():
+    here = os.path.dirname(os.path.abspath(__file__))
+    out = os.path.join(here, "broadsheet.png")
+    img = render()
+    img.save(out, optimize=True)
+    print("wrote", out, img.size)
 
 
 if __name__ == "__main__":
-    build()
+    main()
